@@ -108,7 +108,7 @@ export default function ScreenplayApp() {
   const selectScript = (script) => {
     setScriptId(script.id);
     setTitle(script.title || 'UNTITLED SCREENPLAY');
-    setBlocks(script.content?.length > 0 ? script.content : DEFAULT_BLOCKS);
+    setBlocks(script.content && script.content.length > 0 ? script.content : DEFAULT_BLOCKS);
     setSyncStatus('saved');
     setShowScriptsMenu(false);
   };
@@ -134,12 +134,12 @@ export default function ScreenplayApp() {
     if (!scriptId || !session) return;
 
     const channel = supabase
-      .channel(`script-${scriptId}`)
+      .channel('script-' + scriptId)
       .on('postgres_changes', {
         event: 'UPDATE',
         schema: 'public',
         table: 'scripts',
-        filter: `id=eq.${scriptId}`
+        filter: 'id=eq.' + scriptId
       }, (payload) => {
         setBlocks(payload.new.content);
         setTitle(payload.new.title);
@@ -152,7 +152,7 @@ export default function ScreenplayApp() {
 
   const triggerCloudSync = (updatedBlocks, updatedTitle) => {
     setSyncStatus('saving');
-    localStorage.setItem(`backup_script_${scriptId || 'local'}`, JSON.stringify({ title: updatedTitle, blocks: updatedBlocks }));
+    localStorage.setItem('backup_script_' + (scriptId || 'local'), JSON.stringify({ title: updatedTitle, blocks: updatedBlocks }));
 
     if (saveTimeout.current) clearTimeout(saveTimeout.current);
     saveTimeout.current = setTimeout(async () => {
@@ -195,7 +195,7 @@ export default function ScreenplayApp() {
   };
 
   useEffect(() => {
-    blocks.forEach(b => autoResize(document.getElementById(`block-${b.id}`)));
+    blocks.forEach(b => autoResize(document.getElementById('block-' + b.id)));
   }, [blocks, viewMode]);
 
   const handleTextChange = (id, newText) => {
@@ -219,7 +219,8 @@ export default function ScreenplayApp() {
     const updated = blocks.map(b => b.id === id ? { ...b, type: newType } : b);
     setBlocks(updated);
     triggerCloudSync(updated, title);
-    document.getElementById(`block-${id}`)?.focus();
+    const el = document.getElementById('block-' + id);
+    if (el) el.focus();
   };
 
   const addBlockAfter = (index, currentType) => {
@@ -234,7 +235,10 @@ export default function ScreenplayApp() {
     setBlocks(updated);
     setActiveBlockId(newBlock.id);
     triggerCloudSync(updated, title);
-    setTimeout(() => document.getElementById(`block-${newBlock.id}`)?.focus(), 15);
+    setTimeout(() => {
+      const el = document.getElementById('block-' + newBlock.id);
+      if (el) el.focus();
+    }, 15);
   };
 
   const deleteBlock = (id) => {
@@ -258,7 +262,10 @@ export default function ScreenplayApp() {
       e.preventDefault();
       const prevBlock = blocks[Math.max(0, index - 1)];
       deleteBlock(block.id);
-      setTimeout(() => document.getElementById(`block-${prevBlock.id}`)?.focus(), 15);
+      setTimeout(() => {
+        const el = document.getElementById('block-' + prevBlock.id);
+        if (el) el.focus();
+      }, 15);
     }
   };
 
@@ -272,21 +279,18 @@ export default function ScreenplayApp() {
       'transition': 'Transition'
     };
 
-    const paragraphs = blocks.map(b => `
-    <Paragraph Type="${typeMap[b.type] || 'Action'}">
-      <Text>${b.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</Text>
-    </Paragraph>`).join('');
+    const paragraphs = blocks.map(b => {
+      const safeText = b.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const pType = typeMap[b.type] || 'Action';
+      return '\n    <Paragraph Type="' + pType + '">\n      <Text>' + safeText + '</Text>\n    </Paragraph>';
+    }).join('');
 
-    const fdxContent = `<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
-<FinalDraft DocumentType="Script" Template="No" Version="5">
-  <Content>${paragraphs}
-  </Content>
-</FinalDraft>`;
+    const fdxContent = '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n<FinalDraft DocumentType="Script" Template="No" Version="5">\n  <Content>' + paragraphs + '\n  </Content>\n</FinalDraft>';
 
     const blob = new Blob([fdxContent], { type: 'application/xml;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `${title.toLowerCase().replace(/\s+/g, '_')}.fdx`;
+    link.download = title.toLowerCase().replace(/\s+/g, '_') + '.fdx';
     link.click();
   };
 
@@ -400,7 +404,10 @@ export default function ScreenplayApp() {
               key={scene.id}
               onClick={() => {
                 setViewMode('script');
-                setTimeout(() => document.getElementById(`block-${scene.id}`)?.scrollIntoView({ behavior: 'smooth' }), 20);
+                setTimeout(() => {
+                  const el = document.getElementById('block-' + scene.id);
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }, 20);
               }}
               className="cursor-pointer hover:text-amber-400 truncate text-stone-300 py-0.5"
             >
@@ -435,7 +442,7 @@ export default function ScreenplayApp() {
             </span>
             <button
               onClick={() => setRevisionMode(!revisionMode)}
-              className={`px-2 py-1.5 rounded font-medium ${revisionMode ? 'bg-amber-500 text-black' : 'bg-stone-800 text-stone-300'}`}
+              className={'px-2 py-1.5 rounded font-medium ' + (revisionMode ? 'bg-amber-500 text-black' : 'bg-stone-800 text-stone-300')}
             >
               Rev: {revisionMode ? 'ON' : 'OFF'}
             </button>
@@ -473,9 +480,9 @@ export default function ScreenplayApp() {
               <button
                 key={s.id}
                 onClick={() => selectScript(s)}
-                className={`px-2.5 py-1.5 rounded text-xs truncate max-w-[180px] ${
+                className={'px-2.5 py-1.5 rounded text-xs truncate max-w-[180px] ' + (
                   s.id === scriptId ? 'bg-stone-700 text-amber-400 font-bold' : 'bg-stone-800 text-stone-300'
-                }`}
+                )}
               >
                 {s.title}
               </button>
@@ -489,9 +496,9 @@ export default function ScreenplayApp() {
               <button
                 key={type}
                 onClick={() => changeBlockType(activeBlock.id, type)}
-                className={`px-2 py-1 rounded text-[11px] uppercase font-semibold whitespace-nowrap ${
+                className={'px-2 py-1 rounded text-[11px] uppercase font-semibold whitespace-nowrap ' + (
                   activeBlock.type === type ? 'bg-amber-500 text-black' : 'bg-stone-800 text-stone-300'
-                }`}
+                )}
               >
                 {type.replace('-', ' ')}
               </button>
@@ -512,10 +519,81 @@ export default function ScreenplayApp() {
               style={{ fontFamily: '"Courier Prime", "Courier New", Courier, monospace', fontSize: '12pt', lineHeight: '1.15' }}
             >
               {blocks.map((block, index) => (
-                <div
+                                <div
                   key={block.id}
-                  className={`relative flex items-start group rounded ${block.revised ? 'bg-blue-50/80' : ''} ${activeBlockId === block.id ? 'ring-1 ring-amber-300/60' : ''}`}
+                  className={'relative flex items-start group rounded ' + (block.revised ? 'bg-blue-50/80 ' : '') + (activeBlockId === block.id ? 'ring-1 ring-amber-300/60' : '')}
                 >
                   {block.type === 'character' || block.type === 'scene-heading' ? (
                     <input
-                      id={`block-$
+                      id={'block-' + block.id}
+                      list={block.type === 'character' ? 'smarttype-characters' : 'smarttype-locations'}
+                      value={block.text}
+                      placeholder={block.type.toUpperCase()}
+                      onFocus={() => setActiveBlockId(block.id)}
+                      onChange={(e) => handleTextChange(block.id, e.target.value)}
+                      onKeyDown={(e) => handleKeyDown(e, index, block)}
+                      className={'w-full bg-transparent focus:outline-none ' + ELEMENT_STYLES[block.type]}
+                    />
+                  ) : (
+                    <textarea
+                      id={'block-' + block.id}
+                      rows={1}
+                      value={block.text}
+                      placeholder={block.type.toUpperCase()}
+                      onFocus={() => setActiveBlockId(block.id)}
+                      onChange={(e) => {
+                        handleTextChange(block.id, e.target.value);
+                        autoResize(e.target);
+                      }}
+                      onKeyDown={(e) => handleKeyDown(e, index, block)}
+                      className={'w-full resize-none overflow-hidden bg-transparent focus:outline-none ' + ELEMENT_STYLES[block.type]}
+                    />
+                  )}
+                  {block.revised && <span className="text-blue-600 font-bold ml-1 select-none">*</span>}
+                  {blocks.length > 1 && (
+                    <button
+                      onClick={() => deleteBlock(block.id)}
+                      title="Delete line"
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-stone-400 hover:text-rose-600 p-1 ml-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto p-4 md:p-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 content-start">
+            {blocks.filter(b => b.type === 'scene-heading').map((scene, idx) => {
+              const sceneIndex = blocks.findIndex(b => b.id === scene.id);
+              const nextSceneIndex = blocks.findIndex((b, i) => i > sceneIndex && b.type === 'scene-heading');
+              const sceneBody = blocks.slice(sceneIndex + 1, nextSceneIndex === -1 ? blocks.length : nextSceneIndex);
+
+              return (
+                <div
+                  key={scene.id}
+                  onClick={() => {
+                    setViewMode('script');
+                    setTimeout(() => {
+                      const el = document.getElementById('block-' + scene.id);
+                      if (el) el.scrollIntoView({ behavior: 'smooth' });
+                    }, 20);
+                  }}
+                  className="bg-amber-50 text-stone-900 rounded-lg shadow-lg p-4 border-t-8 border-amber-500 cursor-pointer hover:scale-[1.01] transition-transform h-48 flex flex-col"
+                >
+                  <div className="font-mono font-bold text-xs uppercase border-b border-stone-300 pb-1.5 mb-2 truncate">
+                    #{idx + 1} — {scene.text || 'UNTITLED SCENE'}
+                  </div>
+                  <p className="font-mono text-xs text-stone-700 overflow-hidden line-clamp-6">
+                    {sceneBody.map(b => b.text).join(' ') || 'Empty scene...'}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
