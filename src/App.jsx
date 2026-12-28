@@ -14,15 +14,17 @@ const LINE_TYPES = [
   { id: 'transition', label: 'Transition' },
 ];
 
+const SCENE_PREFIXES = ['INT. ', 'EXT. ', 'INT./EXT. ', ' - DAY', ' - NIGHT', ' - CONTINUOUS'];
+
 const DEFAULT_LINES = [
-  { id: '1', type: 'scene', text: 'INT. COFFEE SHOP - DAY' },
-  { id: '2', type: 'action', text: 'Rain streaks down the window.' },
-  { id: '3', type: 'character', text: 'MAYA' },
-  { id: '4', type: 'parenthetical', text: '(softly)' },
-  { id: '5', type: 'dialogue', text: 'One line at a time.' },
-  { id: '6', type: 'action', text: 'She takes a slow sip of her coffee.' },
-  { id: '7', type: 'character', text: 'MAYA' },
-  { id: '8', type: 'dialogue', text: 'That is how every great script starts.' },
+  { id: '1', type: 'scene', text: 'INT. COFFEE SHOP - DAY', comment: '', alternates: [], dual: false, omitted: false },
+  { id: '2', type: 'action', text: 'Rain streaks down the window.', comment: '', alternates: [], dual: false, omitted: false },
+  { id: '3', type: 'character', text: 'MAYA', comment: '', alternates: [], dual: false, omitted: false },
+  { id: '4', type: 'parenthetical', text: '(softly)', comment: '', alternates: [], dual: false, omitted: false },
+  { id: '5', type: 'dialogue', text: 'One line at a time.', comment: 'Keep this delivery understated.', alternates: ['Every great story begins with one line.'], dual: false, omitted: false },
+  { id: '6', type: 'action', text: 'She takes a slow sip of her coffee.', comment: '', alternates: [], dual: false, omitted: false },
+  { id: '7', type: 'character', text: 'MAYA', comment: '', alternates: [], dual: false, omitted: false },
+  { id: '8', type: 'dialogue', text: 'That is how every great script starts.', comment: '', alternates: [], dual: false, omitted: false },
 ];
 
 const cleanCharName = (name) =>
@@ -42,8 +44,10 @@ export default function App() {
 
   const [projects, setProjects] = useState(() => {
     try {
-      const saved = localStorage.getItem('screenplay_studio_projects_v2');
+      const saved = localStorage.getItem('screenplay_studio_projects_v3');
       if (saved) return JSON.parse(saved);
+      const old = localStorage.getItem('screenplay_studio_projects_v2');
+      if (old) return JSON.parse(old);
     } catch (e) {}
     return [
       {
@@ -52,6 +56,8 @@ export default function App() {
         author: '',
         contact: '',
         privatePad: '',
+        watermark: '',
+        headerText: '',
         lines: DEFAULT_LINES,
         updatedAt: new Date().toISOString(),
       },
@@ -63,6 +69,7 @@ export default function App() {
   const [history, setHistory] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
 
+  // UI & Studio Toggles
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState('menu');
   const [viewMode, setViewMode] = useState('script');
@@ -73,6 +80,11 @@ export default function App() {
   const [dailyGoal, setDailyGoal] = useState(500);
   const [goalEnabled, setGoalEnabled] = useState(false);
 
+  // Line Inspector (Comments, Alternates, Dual Dialogue, Omit)
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [commentDraft, setCommentDraft] = useState('');
+
+  // Tools State
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
   const [oldCharName, setOldCharName] = useState('');
@@ -117,6 +129,8 @@ export default function App() {
             author: row.author || '',
             contact: row.contact || '',
             privatePad: row.private_pad || '',
+            watermark: row.watermark || '',
+            headerText: row.header_text || '',
             lines: Array.isArray(row.content) && row.content.length ? row.content : DEFAULT_LINES,
             updatedAt: row.updated_at,
           }));
@@ -132,7 +146,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('screenplay_studio_projects_v2', JSON.stringify(projects));
+      localStorage.setItem('screenplay_studio_projects_v3', JSON.stringify(projects));
     } catch (e) {}
 
     if (!supabase || !session?.user || !activeProject) return;
@@ -154,10 +168,11 @@ export default function App() {
     }, 1200);
   }, [projects, session]);
 
+  // Compute automatic (CONT'D), Scene Numbers, and Dual Dialogue Pairing
   const computedLines = useMemo(() => {
     let lastSpeaker = null;
     let sceneCount = 0;
-    return lines.map((line) => {
+    return lines.map((line, idx) => {
       if (line.type === 'scene') {
         lastSpeaker = null;
         sceneCount += 1;
@@ -165,13 +180,56 @@ export default function App() {
       }
       if (line.type === 'character') {
         const base = cleanCharName(line.text);
-        const isContd = base.length > 0 && lastSpeaker === base;
+        const isContd = base.length > 0 && lastSpeaker === base && !line.dual;
         if (base.length > 0) lastSpeaker = base;
         return { ...line, displayChar: base ? (isContd ? `${base} (CONT'D)` : base) : '' };
+      }
+      // Inherit dual styling for dialogue/parenthetical right under a dual character
+      if ((line.type === 'dialogue' || line.type === 'parenthetical') && idx > 0) {
+        let prevIdx = idx - 1;
+        while (prevIdx >= 0 && (lines[prevIdx].type === 'parenthetical' || lines[prevIdx].type === 'dialogue')) {
+          prevIdx--;
+        }
+        if (prevIdx >= 0 && lines[prevIdx].type === 'character' && lines[prevIdx].dual) {
+          return { ...line, inDualBlock: true };
+        }
       }
       return line;
     });
   }, [lines]);
+
+  // Group Dual Dialogue blocks for side-by-side rendering
+  const renderBlocks = useMemo(() => {
+    const blocks = [];
+    let i = 0;
+    while (i < computedLines.length) {
+      const current = computedLines[i];
+      if (current.type === 'character') {
+        // Collect first speaker block (character + optional paren + dialogue)
+        const leftGroup = [current];
+        let j = i + 1;
+        while (j < computedLines.length && (computedLines[j].type === 'parenthetical' || computedLines[j].type === 'dialogue')) {
+          leftGroup.push(computedLines[j]);
+          j++;
+        }
+        // Check if immediately followed by a dual character block
+        if (j < computedLines.length && computedLines[j].type === 'character' && computedLines[j].dual) {
+          const rightGroup = [computedLines[j]];
+          let k = j + 1;
+          while (k < computedLines.length && (computedLines[k].type === 'parenthetical' || computedLines[k].type === 'dialogue')) {
+            rightGroup.push(computedLines[k]);
+            k++;
+          }
+          blocks.push({ kind: 'dual', id: `dual-${current.id}`, left: leftGroup, right: rightGroup, startIndex: i });
+          i = k;
+          continue;
+        }
+      }
+      blocks.push({ kind: 'single', line: current, index: i });
+      i++;
+    }
+    return blocks;
+  }, [computedLines]);
 
   const stats = useMemo(() => {
     const words = lines.reduce(
@@ -292,6 +350,10 @@ export default function App() {
       type: newType,
       text: newType === 'parenthetical' ? '()' : '',
       revised: revMode,
+      comment: '',
+      alternates: [],
+      dual: false,
+      omitted: false,
     };
     const nextLines = [...lines];
     nextLines.splice(idx + 1, 0, newLine);
@@ -310,6 +372,94 @@ export default function App() {
       commitLines(lines.filter((l) => l.id !== line.id));
       if (prevLine) focusLine(prevLine.id, prevLine.text.length);
     }
+  };
+
+  // Quick-Tap Auto-Complete Insertion
+  const applySuggestion = (chipText) => {
+    const target = lines.find((l) => l.id === activeLineId);
+    if (!target) return;
+    let updatedText = target.text;
+    if (target.type === 'character') {
+      updatedText = chipText;
+    } else if (target.type === 'scene') {
+      if (chipText.startsWith(' - ')) {
+        updatedText = updatedText.replace(/\s*-\s*(DAY|NIGHT|CONTINUOUS|LATER|MORNING|EVENING)\s*$/i, '') + chipText;
+      } else {
+        updatedText = chipText + updatedText.replace(/^(INT\.|EXT\.|INT\.\/EXT\.)\s*/i, '');
+      }
+    }
+    const updated = lines.map((l) => (l.id === target.id ? { ...l, text: updatedText.toUpperCase() } : l));
+    commitLines(updated);
+    focusLine(target.id, updatedText.length);
+  };
+
+  // Toggle Dual Dialogue on a Character line
+  const toggleDualDialogue = () => {
+    const target = lines.find((l) => l.id === activeLineId);
+    if (!target) return;
+    // Find nearest character line above or on current line
+    let charIdx = lines.findIndex((l) => l.id === activeLineId);
+    while (charIdx >= 0 && lines[charIdx].type !== 'character') {
+      if (lines[charIdx].type === 'scene' || lines[charIdx].type === 'action') {
+        charIdx = -1;
+        break;
+      }
+      charIdx--;
+    }
+    if (charIdx < 0) {
+      showToast('Select a Character or Dialogue line first');
+      return;
+    }
+    const updated = lines.map((l, i) => (i === charIdx ? { ...l, dual: !l.dual } : l));
+    commitLines(updated);
+    showToast(updated[charIdx].dual ? 'Dual Dialogue ON (side-by-side)' : 'Dual Dialogue OFF');
+  };
+
+  // Save current line as Alternate & switch or add new take
+  const saveLineAlternate = () => {
+    const target = lines.find((l) => l.id === activeLineId);
+    if (!target || !target.text.trim()) {
+      showToast('Type text on the line first');
+      return;
+    }
+    const existingAlts = target.alternates || [];
+    if (existingAlts.includes(target.text)) {
+      showToast('Already saved in Alternates');
+      return;
+    }
+    const updated = lines.map((l) =>
+      l.id === target.id ? { ...l, alternates: [...existingAlts, target.text] } : l
+    );
+    commitLines(updated);
+    showToast('Saved current take as Alternate');
+  };
+
+  const swapWithAlternate = (altIdx) => {
+    const target = lines.find((l) => l.id === activeLineId);
+    if (!target || !target.alternates?.[altIdx]) return;
+    const chosen = target.alternates[altIdx];
+    const nextAlts = [...target.alternates];
+    nextAlts[altIdx] = target.text;
+    const updated = lines.map((l) =>
+      l.id === target.id ? { ...l, text: chosen, alternates: nextAlts } : l
+    );
+    commitLines(updated);
+    showToast('Swapped to alternate take');
+  };
+
+  const saveLineComment = () => {
+    const updated = lines.map((l) =>
+      l.id === activeLineId ? { ...l, comment: commentDraft.trim() } : l
+    );
+    commitLines(updated);
+    showToast(commentDraft.trim() ? 'Saved inline note' : 'Cleared inline note');
+  };
+
+  const toggleOmitLine = () => {
+    const updated = lines.map((l) =>
+      l.id === activeLineId ? { ...l, omitted: !l.omitted } : l
+    );
+    commitLines(updated);
   };
 
   const moveLine = (direction) => {
@@ -367,6 +517,7 @@ export default function App() {
       transition: 'Transition',
     };
     const paragraphs = computedLines
+      .filter((l) => !l.omitted)
       .map((l) => {
         const val = l.type === 'character' && l.displayChar ? l.displayChar : l.text;
         const escaped = val.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -406,6 +557,10 @@ export default function App() {
             id: String(Date.now() + i),
             type: revMap[p.getAttribute('Type')] || 'action',
             text: p.textContent || '',
+            comment: '',
+            alternates: [],
+            dual: false,
+            omitted: false,
           }))
           .filter((l) => l.text.trim().length > 0);
         if (imported.length) {
@@ -463,22 +618,124 @@ export default function App() {
 
   const activeLineObj = lines.find((l) => l.id === activeLineId);
 
+  const openInspectorForLine = (line) => {
+    setActiveLineId(line.id);
+    setCommentDraft(line.comment || '');
+    setInspectorOpen(true);
+  };
+
+  const renderSingleLine = (line, isDualCol = false) => {
+    const isSelected = line.id === activeLineId;
+    let wrapperClass = 'relative group flex items-start ';
+    let inputClass = 'w-full bg-transparent outline-none resize-none overflow-hidden font-mono text-[14px] leading-[1.35] text-black ';
+
+    if (line.omitted) {
+      wrapperClass += 'opacity-40 line-through ';
+    }
+
+    if (isDualCol) {
+      if (line.type === 'character') { wrapperClass += 'mt-2 mb-0 justify-center text-center font-semibold uppercase'; inputClass += 'text-center uppercase'; }
+      else if (line.type === 'parenthetical') { wrapperClass += 'my-0 px-2 text-gray-800'; }
+      else { wrapperClass += 'mb-2 px-1'; }
+    } else {
+      if (line.type === 'scene') { wrapperClass += 'mt-5 mb-2 font-bold uppercase'; inputClass += 'font-bold uppercase'; }
+      else if (line.type === 'action') { wrapperClass += 'my-2'; }
+      else if (line.type === 'character') { wrapperClass += 'mt-4 mb-0 pl-[28%] sm:pl-[35%] font-semibold uppercase'; inputClass += 'uppercase'; }
+      else if (line.type === 'parenthetical') { wrapperClass += 'my-0 pl-[20%] sm:pl-[27%] pr-[15%] text-gray-800'; }
+      else if (line.type === 'dialogue') { wrapperClass += 'mb-2 pl-[12%] sm:pl-[18%] pr-[10%] sm:pr-[16%]'; }
+      else if (line.type === 'transition') { wrapperClass += 'my-3 justify-end text-right uppercase font-semibold'; inputClass += 'text-right uppercase'; }
+    }
+
+    const hasMeta = Boolean(line.comment) || (line.alternates && line.alternates.length > 0);
+
+    return (
+      <div
+        key={line.id}
+        onClick={() => setActiveLineId(line.id)}
+        className={`${wrapperClass} ${isSelected ? 'bg-amber-100/75 rounded px-1 -mx-1' : ''}`}
+      >
+        {!isDualCol && line.type === 'scene' && showSceneNumbers && (
+          <span className="text-xs text-gray-500 mr-2 select-none pt-0.5">{line.sceneNumber}</span>
+        )}
+        <div className="flex-1 min-w-0">
+          <textarea
+            ref={(el) => (inputRefs.current[line.id] = el)}
+            rows={1}
+            value={line.text}
+            onFocus={() => setActiveLineId(line.id)}
+            onChange={(e) => handleLineChange(line.id, e.target.value, line.type)}
+            onKeyDown={(e) => handleKeyDown(e, line)}
+            placeholder={
+              line.type === 'scene'
+                ? 'INT. LOCATION - DAY'
+                : line.type === 'character'
+                ? 'CHARACTER'
+                : line.type === 'parenthetical'
+                ? '(beat)'
+                : line.type === 'dialogue'
+                ? 'Dialogue...'
+                : line.type === 'transition'
+                ? 'CUT TO:'
+                : 'Action...'
+            }
+            className={inputClass}
+          />
+          {line.type === 'character' && line.displayChar && line.displayChar.endsWith("(CONT'D)") && (
+            <div className="text-[11px] text-gray-500 -mt-1 select-none">↳ Auto: {line.displayChar}</div>
+          )}
+        </div>
+
+        {/* Inline Note / Alternate Badge */}
+        {(hasMeta || isSelected) && (
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              openInspectorForLine(line);
+            }}
+            className={`no-print ml-1 px-1.5 py-0.5 rounded text-[10px] font-sans select-none ${
+              hasMeta ? 'bg-amber-200 text-amber-900 font-bold' : 'bg-gray-200 text-gray-600'
+            }`}
+            title="Notes & Alternates"
+          >
+            {line.comment ? '💬' : ''}
+            {line.alternates?.length ? `⇄${line.alternates.length}` : ''}
+            {!hasMeta ? '•••' : ''}
+          </button>
+        )}
+        {line.revised && <span className="text-xs font-bold text-amber-600 ml-1 select-none">*</span>}
+      </div>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-[#121318] text-gray-100 flex flex-col font-sans select-none">
       <style>{`
         @media print {
           body { background: white !important; color: black !important; }
           .no-print { display: none !important; }
-          .script-paper { box-shadow: none !important; max-width: 100% !important; padding: 0.5in !important; margin: 0 !important; }
+          .script-paper { box-shadow: none !important; max-width: 100% !important; padding: 0.45in !important; margin: 0 !important; }
           textarea { border: none !important; resize: none !important; color: black !important; }
+          .watermark-overlay { position: fixed !important; inset: 0 !important; display: flex !important; align-items: center !important; justify-content: center !important; pointer-events: none !important; z-index: 9999 !important; }
         }
       `}</style>
 
+      {/* Top Header Bar */}
       <header className="no-print sticky top-0 z-30 bg-[#1c222b] border-b border-gray-800 px-2.5 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <button onClick={() => { setSidebarTab('menu'); setSidebarOpen(true); }} className="p-2 rounded-lg hover:bg-gray-700/60 text-gray-200 font-bold text-lg leading-none">☰</button>
-          <button onClick={() => { setSidebarTab('project'); setSidebarOpen(true); }} className="truncate text-left">
-            <div className="text-xs font-bold text-amber-400 truncate max-w-[145px]">{activeProject?.title || 'UNTITLED SCREENPLAY'}</div>
+          <button
+            onClick={() => { setSidebarTab('menu'); setSidebarOpen(true); }}
+            className="p-2 rounded-lg hover:bg-gray-700/60 text-gray-200 font-bold text-lg leading-none"
+          >
+            ☰
+          </button>
+          <button
+            onClick={() => { setSidebarTab('project'); setSidebarOpen(true); }}
+            className="truncate text-left"
+          >
+            <div className="text-xs font-bold text-amber-400 truncate max-w-[140px]">
+              {activeProject?.title || 'UNTITLED SCREENPLAY'}
+            </div>
             <div className="text-[10px] text-gray-400 flex items-center gap-1.5">
               <span>{stats.pages}p • {stats.words}w</span>
               <span className={syncStatus === 'synced' ? 'text-emerald-400' : 'text-amber-400'}>
@@ -487,31 +744,91 @@ export default function App() {
             </div>
           </button>
         </div>
+
         <div className="flex items-center gap-1">
           <button onClick={handleUndo} disabled={!history.length} className="px-2 py-1.5 rounded bg-gray-800 text-xs disabled:opacity-30">↶</button>
           <button onClick={handleRedo} disabled={!redoStack.length} className="px-2 py-1.5 rounded bg-gray-800 text-xs disabled:opacity-30">↷</button>
-          <button onClick={() => setViewMode(viewMode === 'script' ? 'cards' : 'script')} className={`px-2.5 py-1.5 rounded text-xs font-medium ${viewMode === 'cards' ? 'bg-amber-500 text-black font-bold' : 'bg-gray-800 text-gray-200'}`}>
+          <button
+            onClick={() => setViewMode(viewMode === 'script' ? 'cards' : 'script')}
+            className={`px-2.5 py-1.5 rounded text-xs font-medium ${viewMode === 'cards' ? 'bg-amber-500 text-black font-bold' : 'bg-gray-800 text-gray-200'}`}
+          >
             {viewMode === 'cards' ? 'Script' : 'Cards'}
           </button>
-          <button onClick={() => { setSidebarTab('tools'); setSidebarOpen(true); }} className="px-2.5 py-1.5 rounded bg-gray-800 text-xs text-amber-300 font-medium">Tools</button>
+          <button
+            onClick={() => { setSidebarTab('tools'); setSidebarOpen(true); }}
+            className="px-2.5 py-1.5 rounded bg-gray-800 text-xs text-amber-300 font-medium"
+          >
+            Tools
+          </button>
         </div>
       </header>
 
+      {/* Element Formatting Toolbar */}
       {viewMode === 'script' && (
-        <div className="no-print sticky top-[49px] z-20 bg-[#252c37] border-b border-gray-800 px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto">
-          {LINE_TYPES.map((t) => (
+        <div className="no-print sticky top-[49px] z-20 bg-[#252c37] border-b border-gray-800">
+          <div className="px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+            {LINE_TYPES.map((t) => (
+              <button
+                key={t.id}
+                onMouseDown={(e) => { e.preventDefault(); handleSelectType(t.id); }}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition ${
+                  activeLineObj?.type === t.id ? 'bg-amber-500 text-black shadow' : 'bg-[#1a1f27] text-gray-200 hover:bg-gray-700'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
             <button
-              key={t.id}
-              onMouseDown={(e) => { e.preventDefault(); handleSelectType(t.id); }}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition ${activeLineObj?.type === t.id ? 'bg-amber-500 text-black shadow' : 'bg-[#1a1f27] text-gray-200 hover:bg-gray-700'}`}
+              onMouseDown={(e) => { e.preventDefault(); toggleDualDialogue(); }}
+              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap ${
+                activeLineObj?.dual ? 'bg-sky-500 text-black' : 'bg-[#1a1f27] text-sky-300'
+              }`}
+              title="Toggle Side-by-Side Dual Dialogue"
             >
-              {t.label}
+              Dual
             </button>
-          ))}
-          <button onMouseDown={(e) => { e.preventDefault(); addLineAfter(activeLineId || lines[lines.length - 1]?.id); }} className="px-2.5 py-1.5 rounded-md text-xs font-bold bg-emerald-600 text-white whitespace-nowrap ml-auto">+ Line</button>
+            <button
+              onMouseDown={(e) => { e.preventDefault(); addLineAfter(activeLineId || lines[lines.length - 1]?.id); }}
+              className="px-2.5 py-1.5 rounded-md text-xs font-bold bg-emerald-600 text-white whitespace-nowrap ml-auto"
+            >
+              + Line
+            </button>
+          </div>
+
+          {/* Quick-Tap Auto-Complete Chips for Character & Scene */}
+          {activeLineObj?.type === 'character' && stats.characters.length > 0 && (
+            <div className="px-2 pb-1.5 flex items-center gap-1.5 overflow-x-auto">
+              <span className="text-[10px] text-gray-400 uppercase">Cast:</span>
+              {stats.characters.map((char) => (
+                <button
+                  key={char}
+                  onMouseDown={(e) => { e.preventDefault(); applySuggestion(char); }}
+                  className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-mono whitespace-nowrap"
+                >
+                  {char}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeLineObj?.type === 'scene' && (
+            <div className="px-2 pb-1.5 flex items-center gap-1.5 overflow-x-auto">
+              <span className="text-[10px] text-gray-400 uppercase">Slug:</span>
+              {SCENE_PREFIXES.map((pref) => (
+                <button
+                  key={pref}
+                  onMouseDown={(e) => { e.preventDefault(); applySuggestion(pref); }}
+                  className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-sky-300 text-[11px] font-mono whitespace-nowrap"
+                >
+                  {pref.trim()}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
+      {/* Goal Progress Banner */}
       {goalEnabled && (
         <div className="no-print bg-[#181d24] px-3 py-1 border-b border-gray-800 flex items-center justify-between text-[11px]">
           <span className="text-gray-400">Daily Goal: {stats.words} / {dailyGoal} words</span>
@@ -521,12 +838,18 @@ export default function App() {
         </div>
       )}
 
+      {/* Main Workspace */}
       <main className="flex-1 overflow-y-auto p-2 sm:p-6">
         {viewMode === 'cards' ? (
           <div className="max-w-2xl mx-auto space-y-3 pb-20">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-amber-400">SCENE INDEX CARDS ({stats.scenes})</h2>
-              <button onClick={() => { addLineAfter(lines[lines.length - 1]?.id, 'scene'); setViewMode('script'); }} className="text-xs bg-amber-500 text-black font-semibold px-3 py-1.5 rounded-lg">+ New Scene</button>
+              <button
+                onClick={() => { addLineAfter(lines[lines.length - 1]?.id, 'scene'); setViewMode('script'); }}
+                className="text-xs bg-amber-500 text-black font-semibold px-3 py-1.5 rounded-lg"
+              >
+                + New Scene
+              </button>
             </div>
             {computedLines.filter((l) => l.type === 'scene').map((sceneLine) => {
               const startIdx = lines.findIndex((l) => l.id === sceneLine.id);
@@ -534,53 +857,61 @@ export default function App() {
               const slice = lines.slice(startIdx + 1, nextSceneIdx === -1 ? lines.length : nextSceneIdx);
               const preview = slice.map((s) => s.text).join(' ').slice(0, 140);
               return (
-                <div key={sceneLine.id} onClick={() => { setViewMode('script'); focusLine(sceneLine.id); }} className="bg-[#1e232d] border border-gray-700 rounded-xl p-3.5 cursor-pointer hover:border-amber-400 transition">
-                  <div className="text-xs font-mono font-bold text-amber-400 mb-1">{sceneLine.sceneNumber}. {sceneLine.text || 'UNTITLED SCENE'}</div>
-                  <p className="text-xs font-mono text-gray-300 line-clamp-2">{preview || 'Tap to write scene action & dialogue...'}</p>
+                <div
+                  key={sceneLine.id}
+                  onClick={() => { setViewMode('script'); focusLine(sceneLine.id); }}
+                  className="bg-[#1e232d] border border-gray-700 rounded-xl p-3.5 cursor-pointer hover:border-amber-400 transition"
+                >
+                  <div className="text-xs font-mono font-bold text-amber-400 mb-1">
+                    {sceneLine.sceneNumber}. {sceneLine.text || 'UNTITLED SCENE'}
+                  </div>
+                  <p className="text-xs font-mono text-gray-300 line-clamp-2">
+                    {preview || 'Tap to write scene action & dialogue...'}
+                  </p>
                 </div>
               );
             })}
           </div>
         ) : (
-          <div className="script-paper max-w-[680px] mx-auto bg-white text-black rounded-sm shadow-2xl px-4 sm:px-12 py-8 min-h-[78vh] font-mono text-[14px] leading-[1.35]">
-            {computedLines.map((line, index) => {
-              const isSelected = line.id === activeLineId;
-              let wrapperClass = 'relative group flex items-start ';
-              let inputClass = 'w-full bg-transparent outline-none resize-none overflow-hidden font-mono text-[14px] leading-[1.35] text-black ';
-              if (line.type === 'scene') { wrapperClass += 'mt-5 mb-2 font-bold uppercase'; inputClass += 'font-bold uppercase'; }
-              else if (line.type === 'action') { wrapperClass += 'my-2'; }
-              else if (line.type === 'character') { wrapperClass += 'mt-4 mb-0 pl-[28%] sm:pl-[35%] font-semibold uppercase'; inputClass += 'uppercase'; }
-              else if (line.type === 'parenthetical') { wrapperClass += 'my-0 pl-[20%] sm:pl-[27%] pr-[15%] text-gray-800'; }
-              else if (line.type === 'dialogue') { wrapperClass += 'mb-2 pl-[12%] sm:pl-[18%] pr-[10%] sm:pr-[16%]'; }
-              else if (line.type === 'transition') { wrapperClass += 'my-3 justify-end text-right uppercase font-semibold'; inputClass += 'text-right uppercase'; }
+          <div className="script-paper relative max-w-[680px] mx-auto bg-white text-black rounded-sm shadow-2xl px-4 sm:px-12 py-8 min-h-[78vh] font-mono text-[14px] leading-[1.35] overflow-hidden">
+            {/* Production Header */}
+            {activeProject.headerText && (
+              <div className="text-[11px] text-gray-400 text-right border-b border-gray-200 pb-1 mb-4">
+                {activeProject.headerText}
+              </div>
+            )}
 
+            {/* Production Diagonal Watermark */}
+            {activeProject.watermark && (
+              <div className="watermark-overlay pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+                <div className="text-4xl sm:text-6xl font-bold uppercase tracking-widest text-gray-400/20 -rotate-30 select-none whitespace-nowrap">
+                  {activeProject.watermark}
+                </div>
+              </div>
+            )}
+
+            {/* Script Content (Single + Dual Dialogue Blocks) */}
+            {renderBlocks.map((block) => {
+              if (block.kind === 'dual') {
+                return (
+                  <div key={block.id} className="my-4 grid grid-cols-2 gap-3 border-l-2 border-sky-400 pl-2">
+                    <div>{block.left.map((l) => renderSingleLine(l, true))}</div>
+                    <div>{block.right.map((l) => renderSingleLine(l, true))}</div>
+                  </div>
+                );
+              }
+              const { line, index } = block;
               const showPageDivider = index > 0 && index % 55 === 0;
               return (
                 <React.Fragment key={line.id}>
                   {showPageDivider && (
                     <div className="no-print my-6 border-t-2 border-dashed border-gray-300 text-center">
-                      <span className="bg-white px-2 text-[10px] text-gray-400 -mt-2.5 inline-block">PAGE {Math.floor(index / 55) + 1}</span>
+                      <span className="bg-white px-2 text-[10px] text-gray-400 -mt-2.5 inline-block">
+                        PAGE {Math.floor(index / 55) + 1}
+                      </span>
                     </div>
                   )}
-                  <div onClick={() => setActiveLineId(line.id)} className={`${wrapperClass} ${isSelected ? 'bg-amber-100/70 rounded px-1 -mx-1' : ''}`}>
-                    {line.type === 'scene' && showSceneNumbers && <span className="text-xs text-gray-500 mr-2 select-none pt-0.5">{line.sceneNumber}</span>}
-                    <div className="flex-1 min-w-0">
-                      <textarea
-                        ref={(el) => (inputRefs.current[line.id] = el)}
-                        rows={1}
-                        value={line.text}
-                        onFocus={() => setActiveLineId(line.id)}
-                        onChange={(e) => handleLineChange(line.id, e.target.value, line.type)}
-                        onKeyDown={(e) => handleKeyDown(e, line)}
-                        placeholder={line.type === 'scene' ? 'INT. LOCATION - DAY' : line.type === 'character' ? 'CHARACTER NAME' : line.type === 'parenthetical' ? '(beat)' : line.type === 'dialogue' ? 'Dialogue...' : line.type === 'transition' ? 'CUT TO:' : 'Action description...'}
-                        className={inputClass}
-                      />
-                      {line.type === 'character' && line.displayChar && line.displayChar.endsWith("(CONT'D)") && (
-                        <div className="text-[11px] text-gray-500 -mt-1 select-none">↳ Auto: {line.displayChar}</div>
-                      )}
-                    </div>
-                    {line.revised && <span className="text-xs font-bold text-amber-600 ml-1 select-none">*</span>}
-                  </div>
+                  {renderSingleLine(line, false)}
                 </React.Fragment>
               );
             })}
@@ -588,6 +919,74 @@ export default function App() {
         )}
       </main>
 
+      {/* Bottom Sheet Inspector for Inline Comments, Line Alternates, Dual & Omit */}
+      {inspectorOpen && activeLineObj && (
+        <div className="no-print fixed inset-0 z-50 bg-black/60 flex items-end justify-center">
+          <div className="w-full max-w-lg bg-[#1d242e] border-t border-gray-700 rounded-t-2xl p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-gray-700 pb-2">
+              <span className="font-bold text-amber-400">LINE TOOLS & NOTES</span>
+              <button onClick={() => setInspectorOpen(false)} className="text-gray-300 text-base px-2">✕</button>
+            </div>
+
+            {/* Quick Toggles */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={toggleDualDialogue}
+                className={`py-2 rounded font-semibold ${activeLineObj.dual ? 'bg-sky-500 text-black' : 'bg-[#141920] border border-gray-700 text-sky-300'}`}
+              >
+                {activeLineObj.dual ? '✓ Dual Dialogue Active' : '⇄ Make Dual Dialogue'}
+              </button>
+              <button
+                onClick={toggleOmitLine}
+                className={`py-2 rounded font-semibold ${activeLineObj.omitted ? 'bg-red-500 text-white' : 'bg-[#141920] border border-gray-700 text-gray-300'}`}
+              >
+                {activeLineObj.omitted ? '✓ Line Omitted' : '⊘ Omit Line'}
+              </button>
+            </div>
+
+            {/* Line Alternates */}
+            <div className="space-y-1.5 pt-1 border-t border-gray-700">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-gray-300">LINE ALTERNATES (BACKUP TAKES)</span>
+                <button onClick={saveLineAlternate} className="bg-amber-500 text-black font-semibold px-2.5 py-1 rounded">
+                  + Save Current Take
+                </button>
+              </div>
+              {activeLineObj.alternates && activeLineObj.alternates.length > 0 ? (
+                <div className="space-y-1 max-h-24 overflow-y-auto">
+                  {activeLineObj.alternates.map((alt, idx) => (
+                    <div key={idx} className="flex items-center justify-between bg-[#141920] p-2 rounded border border-gray-700 gap-2">
+                      <span className="truncate font-mono text-gray-300">{alt}</span>
+                      <button onClick={() => swapWithAlternate(idx)} className="text-amber-400 font-bold whitespace-nowrap">
+                        Use Take
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-gray-500 text-[11px]">Save alternate versions of dialogue so you never lose a good take.</p>
+              )}
+            </div>
+
+            {/* Inline Comment */}
+            <div className="space-y-1.5 pt-1 border-t border-gray-700">
+              <span className="font-bold text-gray-300 block">INLINE COMMENT / MARGIN NOTE</span>
+              <textarea
+                rows={2}
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                placeholder="Write a note about pacing, acting, or revisions..."
+                className="w-full bg-[#141920] border border-gray-700 rounded p-2 text-xs"
+              />
+              <button onClick={saveLineComment} className="w-full bg-emerald-600 text-white font-semibold py-2 rounded">
+                Save Note
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Slide-Out Studio Menu Drawer */}
       {sidebarOpen && (
         <div className="no-print fixed inset-0 z-50 flex">
           <div className="w-72 max-w-[82vw] bg-[#26323d] text-gray-100 h-full flex flex-col shadow-2xl border-r border-gray-700">
@@ -604,7 +1003,7 @@ export default function App() {
               {sidebarTab === 'menu' && (
                 <>
                   <button onClick={() => setSidebarTab('project')} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-white/10 flex justify-between"><span>📁 File & Projects</span><span>›</span></button>
-                  <button onClick={() => setSidebarTab('titlepage')} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-white/10 flex justify-between"><span>📄 Title Page</span><span>›</span></button>
+                  <button onClick={() => setSidebarTab('titlepage')} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-white/10 flex justify-between"><span>📄 Title Page & Watermark</span><span>›</span></button>
                   <button onClick={() => setSidebarTab('pad')} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-white/10 flex justify-between"><span>🕵️ Private Pad (Notes)</span><span>›</span></button>
                   <button onClick={() => { setViewMode('cards'); setSidebarOpen(false); }} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-white/10 flex justify-between"><span>🗂️ Index Cards View</span><span>›</span></button>
                   <button onClick={() => setSidebarTab('find')} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-white/10 flex justify-between"><span>🔍 Find & Replace</span><span>›</span></button>
@@ -618,7 +1017,7 @@ export default function App() {
                 <div className="space-y-3">
                   <label className="block text-xs text-gray-400">Script Title</label>
                   <input type="text" value={activeProject.title} onChange={(e) => updateProject((p) => ({ ...p, title: e.target.value.toUpperCase() }))} className="w-full bg-[#1a222a] border border-gray-600 rounded px-2.5 py-2 text-xs font-bold" />
-                  <button onClick={() => { const newProj = { id: 'proj-' + Date.now(), title: 'NEW SCREENPLAY', author: '', contact: '', privatePad: '', lines: [{ id: String(Date.now()), type: 'scene', text: 'INT. LOCATION - DAY' }], updatedAt: new Date().toISOString() }; setProjects((prev) => [newProj, ...prev]); setActiveProjectId(newProj.id); setSidebarOpen(false); showToast('Created new project'); }} className="w-full bg-amber-500 text-black font-semibold py-2 rounded-lg text-xs">+ New Project</button>
+                  <button onClick={() => { const newProj = { id: 'proj-' + Date.now(), title: 'NEW SCREENPLAY', author: '', contact: '', privatePad: '', watermark: '', headerText: '', lines: [{ id: String(Date.now()), type: 'scene', text: 'INT. LOCATION - DAY', comment: '', alternates: [], dual: false, omitted: false }], updatedAt: new Date().toISOString() }; setProjects((prev) => [newProj, ...prev]); setActiveProjectId(newProj.id); setSidebarOpen(false); showToast('Created new project'); }} className="w-full bg-amber-500 text-black font-semibold py-2 rounded-lg text-xs">+ New Project</button>
                   <div className="pt-2 border-t border-gray-700">
                     <div className="text-xs text-gray-400 mb-2">Your Projects ({projects.length})</div>
                     {projects.map((p) => (
@@ -629,10 +1028,16 @@ export default function App() {
               )}
               {sidebarTab === 'titlepage' && (
                 <div className="space-y-3">
-                  <div className="text-xs font-bold text-amber-400">TITLE PAGE DETAILS</div>
+                  <div className="text-xs font-bold text-amber-400">TITLE PAGE & PRODUCTION</div>
                   <input type="text" placeholder="Screenplay Title" value={activeProject.title} onChange={(e) => updateProject((p) => ({ ...p, title: e.target.value.toUpperCase() }))} className="w-full bg-[#1a222a] border border-gray-600 rounded px-2.5 py-2 text-xs" />
                   <input type="text" placeholder="Written by" value={activeProject.author || ''} onChange={(e) => updateProject((p) => ({ ...p, author: e.target.value }))} className="w-full bg-[#1a222a] border border-gray-600 rounded px-2.5 py-2 text-xs" />
-                  <textarea rows={3} placeholder="Contact / Draft Date" value={activeProject.contact || ''} onChange={(e) => updateProject((p) => ({ ...p, contact: e.target.value }))} className="w-full bg-[#1a222a] border border-gray-600 rounded px-2.5 py-2 text-xs" />
+                  <textarea rows={2} placeholder="Contact / Draft Date" value={activeProject.contact || ''} onChange={(e) => updateProject((p) => ({ ...p, contact: e.target.value }))} className="w-full bg-[#1a222a] border border-gray-600 rounded px-2.5 py-2 text-xs" />
+                  <div className="pt-2 border-t border-gray-700 space-y-2">
+                    <label className="block text-[11px] text-amber-300 font-semibold">Diagonal Watermark (e.g. CONFIDENTIAL)</label>
+                    <input type="text" placeholder="Leave blank for none" value={activeProject.watermark || ''} onChange={(e) => updateProject((p) => ({ ...p, watermark: e.target.value.toUpperCase() }))} className="w-full bg-[#1a222a] border border-gray-600 rounded px-2.5 py-2 text-xs uppercase" />
+                    <label className="block text-[11px] text-amber-300 font-semibold">Page Header Text</label>
+                    <input type="text" placeholder="e.g. FIRST DRAFT - 2026" value={activeProject.headerText || ''} onChange={(e) => updateProject((p) => ({ ...p, headerText: e.target.value }))} className="w-full bg-[#1a222a] border border-gray-600 rounded px-2.5 py-2 text-xs" />
+                  </div>
                 </div>
               )}
               {sidebarTab === 'pad' && (
@@ -651,8 +1056,10 @@ export default function App() {
               )}
               {sidebarTab === 'tools' && (
                 <div className="space-y-3">
-                  <div className="text-xs font-bold text-amber-400">LINE ACTIONS</div>
+                  <div className="text-xs font-bold text-amber-400">ACTIVE LINE TOOLS</div>
                   <div className="grid grid-cols-2 gap-2">
+                    <button onClick={() => { setSidebarOpen(false); if (activeLineObj) openInspectorForLine(activeLineObj); }} className="bg-amber-500/20 border border-amber-500/40 text-amber-300 py-2 rounded text-xs font-semibold">💬 Notes & Alts</button>
+                    <button onClick={() => { toggleDualDialogue(); setSidebarOpen(false); }} className="bg-sky-500/20 border border-sky-500/40 text-sky-300 py-2 rounded text-xs font-semibold">⇄ Dual Dialogue</button>
                     <button onClick={() => moveLine(-1)} className="bg-[#1a222a] border border-gray-600 py-2 rounded text-xs">↑ Move Line Up</button>
                     <button onClick={() => moveLine(1)} className="bg-[#1a222a] border border-gray-600 py-2 rounded text-xs">↓ Move Line Down</button>
                   </div>
