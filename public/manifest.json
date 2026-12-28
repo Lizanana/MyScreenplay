@@ -1,0 +1,19 @@
+{
+  "name": "Screenplay Studio",
+  "short_name": "Screenplay",
+  "description": "Private mobile screenwriting studio",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#121318",
+  "theme_color": "#1c222b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
