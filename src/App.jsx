@@ -13,6 +13,7 @@ const LINE_TYPES = [
   { id: 'character', label: 'Character' },
   { id: 'parenthetical', label: 'Parens' },
   { id: 'dialogue', label: 'Dialogue' },
+  { id: 'dual', label: 'Dual' },
   { id: 'transition', label: 'Transition' },
 ];
 
@@ -22,9 +23,6 @@ const DEFAULT_LINES = [
   { id: '3', type: 'character', text: 'MAYA' },
   { id: '4', type: 'parenthetical', text: '(softly)' },
   { id: '5', type: 'dialogue', text: 'One line at a time.' },
-  { id: '6', type: 'action', text: 'She takes a slow sip of her coffee.' },
-  { id: '7', type: 'character', text: 'MAYA' },
-  { id: '8', type: 'dialogue', text: 'That is how every great script starts.' },
 ];
 
 export default function App() {
@@ -147,6 +145,12 @@ export default function App() {
   const handleSelectType = (typeId) => {
     const targetId = activeLineId || lines[lines.length - 1]?.id;
     if (!targetId) return;
+    if (typeId === 'dual') {
+      const updated = lines.map((l) => (l.id === targetId ? { ...l, dual: !l.dual } : l));
+      commitLines(updated);
+      showToast('Toggled Dual Dialogue');
+      return;
+    }
     const updated = lines.map((l) => {
       if (l.id !== targetId) return l;
       let nextText = l.text;
@@ -160,45 +164,29 @@ export default function App() {
       focusLine(targetId, obj && obj.text.length > 2 ? obj.text.length - 1 : 1);
     } else focusLine(targetId);
   };
-
-  // Smart Multi-Line Paste Handler
-  const handlePaste = (e, line) => {
-    const pasted = e.clipboardData?.getData('text') || '';
-    if (!pasted.includes('\n')) return;
-    e.preventDefault();
-    const parsedBlocks = parseRawScriptText(pasted);
-    if (!parsedBlocks.length) return;
-    const idx = lines.findIndex((l) => l.id === line.id);
-    const next = [...lines];
-    if (!line.text.trim()) next.splice(idx, 1, ...parsedBlocks);
-    else next.splice(idx + 1, 0, ...parsedBlocks);
-    commitLines(next);
-    focusLine(parsedBlocks[parsedBlocks.length - 1].id);
-    showToast(`Formatted ${parsedBlocks.length} pasted lines`);
-  };
-
-  // Split a combined paragraph into individual lines
   const handleSplitLine = () => {
     const idx = lines.findIndex((l) => l.id === activeLineId);
     if (idx < 0) return;
     const target = lines[idx];
-    const el = inputRefs.current[target.id];
-    const cursor = el?.selectionStart || 0;
     let pieces = [];
-    if (cursor > 0 && cursor < target.text.length) {
-      pieces = [
-        { id: String(Date.now() + 1), type: target.type, text: target.text.slice(0, cursor).trim() },
-        ...parseRawScriptText(target.text.slice(cursor)),
-      ].filter((p) => p.text);
+    if (target.text.includes('\n')) {
+      pieces = parseRawScriptText(target.text);
     } else {
-      pieces = parseRawScriptText(target.text.replace(/([.!?])\s+(?=[A-Z]{2,}|INT\.|EXT\.)/g, '$1\n'));
+      const el = inputRefs.current[target.id];
+      const cursor = el?.selectionStart || 0;
+      if (cursor > 0 && cursor < target.text.length) {
+        pieces = [
+          { id: String(Date.now() + 1), type: target.type, text: target.text.slice(0, cursor).trim() },
+          ...parseRawScriptText(target.text.slice(cursor)),
+        ].filter((p) => p.text);
+      }
     }
-    if (pieces.length <= 1) return showToast('Place cursor where you want to split');
+    if (pieces.length <= 1) return showToast('Tap inside text where you want to split');
     const next = [...lines];
     next.splice(idx, 1, ...pieces);
     commitLines(next);
     focusLine(pieces[0].id);
-    showToast(`Split into ${pieces.length} lines`);
+    showToast(`Split into ${pieces.length} lines!`);
   };
 
   const addLineAfter = (afterId, customType = null) => {
@@ -217,15 +205,15 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      showToast('Reading file...');
+      showToast('Importing file...');
       const imported = await parseUploadedFile(file);
       if (imported?.length) {
         commitLines(imported);
         setSidebarOpen(false);
-        showToast(`Imported ${imported.length} lines`);
-      } else showToast('No script text found in file');
+        showToast(`Imported ${imported.length} lines!`);
+      } else showToast('No readable script text found');
     } catch (err) {
-      showToast('Could not read file');
+      showToast('Import error: try .TXT, .FDX, or .PDF');
     }
     e.target.value = '';
   };
@@ -248,8 +236,7 @@ export default function App() {
   };
 
   const exportFountain = () => {
-    const out = computedLines.map((l) => (l.type === 'transition' ? `> ${l.text}` : l.displayChar || l.text)).join('\n\n');
-    downloadText(out, 'fountain');
+    downloadText(computedLines.map((l) => (l.type === 'transition' ? `> ${l.text}` : l.displayChar || l.text)).join('\n\n'), 'fountain');
     showToast('Exported .Fountain');
   };
 
@@ -294,7 +281,7 @@ export default function App() {
         </div>
         <div className="flex items-center gap-1">
           <button onClick={() => { if (history.length) { setRedoStack((r) => [lines, ...r]); updateProject((p) => ({ ...p, lines: history[history.length - 1] })); setHistory((h) => h.slice(0, -1)); } }} disabled={!history.length} className="px-2 py-1.5 rounded bg-gray-800 text-xs disabled:opacity-30">↶</button>
-          <button onClick={handleSplitLine} className="px-2 py-1.5 rounded bg-gray-800 text-xs text-amber-300 font-semibold" title="Split Line">Split</button>
+          <button onClick={handleSplitLine} className="px-2 py-1.5 rounded bg-amber-500/20 border border-amber-500/40 text-xs text-amber-300 font-semibold">Split</button>
           <button onClick={() => setViewMode(viewMode === 'script' ? 'cards' : 'script')} className={`px-2 py-1.5 rounded text-xs font-medium ${viewMode === 'cards' ? 'bg-amber-500 text-black font-bold' : 'bg-gray-800'}`}>{viewMode === 'cards' ? 'Script' : 'Cards'}</button>
           <button onClick={() => { setSidebarTab('edit'); setSidebarOpen(true); }} className="px-2 py-1.5 rounded bg-gray-800 text-xs text-amber-300">Edit</button>
         </div>
@@ -302,14 +289,16 @@ export default function App() {
 
       {viewMode === 'script' && (
         <div className="no-print sticky top-[49px] z-20 bg-[#252c37] border-b border-gray-800 px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto">
-          {LINE_TYPES.map((t) => (
-            <button key={t.id} onMouseDown={(e) => { e.preventDefault(); handleSelectType(t.id); }} className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap ${activeLineObj?.type === t.id ? 'bg-amber-500 text-black' : 'bg-[#1a1f27] text-gray-200'}`}>{t.label}</button>
-          ))}
+          {LINE_TYPES.map((t) => {
+            const active = t.id === 'dual' ? activeLineObj?.dual : activeLineObj?.type === t.id;
+            return (
+              <button key={t.id} onMouseDown={(e) => { e.preventDefault(); handleSelectType(t.id); }} className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap ${active ? 'bg-amber-500 text-black' : 'bg-[#1a1f27] text-gray-200'}`}>{t.label}</button>
+            );
+          })}
           <button onMouseDown={(e) => { e.preventDefault(); addLineAfter(activeLineId || lines[lines.length - 1]?.id); }} className="px-2.5 py-1.5 rounded-md text-xs font-bold bg-emerald-600 text-white whitespace-nowrap ml-auto">+ Line</button>
         </div>
       )}
 
-      {/* Quick-Tap Auto-Complete Chips for Character & Scene */}
       {viewMode === 'script' && (activeLineObj?.type === 'character' || activeLineObj?.type === 'scene') && (
         <div className="no-print bg-[#1a2029] border-b border-gray-800 px-2.5 py-1 flex items-center gap-1.5 overflow-x-auto text-[11px]">
           {activeLineObj.type === 'character'
@@ -344,12 +333,13 @@ export default function App() {
               const isSelected = line.id === activeLineId;
               let wrap = 'relative flex items-start ';
               let inp = 'w-full bg-transparent outline-none resize-none overflow-hidden font-mono text-[14px] leading-[1.35] text-black ';
+              if (line.dual) wrap += 'w-1/2 inline-flex align-top pr-2 ';
               if (line.type === 'scene') { wrap += 'mt-5 mb-2 font-bold uppercase'; inp += 'font-bold uppercase'; }
               else if (line.type === 'action') { wrap += 'my-2'; }
               else if (line.type === 'character') { wrap += 'mt-4 mb-0 pl-[28%] sm:pl-[35%] font-semibold uppercase'; inp += 'uppercase'; }
               else if (line.type === 'parenthetical') { wrap += 'my-0 pl-[20%] sm:pl-[27%] pr-[15%] text-gray-800'; }
               else if (line.type === 'dialogue') { wrap += 'mb-2 pl-[12%] sm:pl-[18%] pr-[10%] sm:pr-[16%]'; }
-                            else if (line.type === 'transition') { wrap += 'my-3 justify-end text-right uppercase font-semibold'; inp += 'text-right uppercase'; }
+              else if (line.type === 'transition') { wrap += 'my-3 justify-end text-right uppercase font-semibold'; inp += 'text-right uppercase'; }
 
               return (
                 <React.Fragment key={line.id}>
@@ -366,9 +356,18 @@ export default function App() {
                         rows={1}
                         value={line.text}
                         onFocus={() => setActiveLineId(line.id)}
-                        onPaste={(e) => handlePaste(e, line)}
                         onChange={(e) => {
-                          const val = ['scene', 'character', 'transition'].includes(line.type) ? e.target.value.toUpperCase() : e.target.value;
+                          const raw = e.target.value;
+                          if (raw.includes('\n') && raw.split('\n').filter((x) => x.trim()).length > 1) {
+                            const splitBlocks = parseRawScriptText(raw);
+                            const next = [...lines];
+                            next.splice(index, 1, ...splitBlocks);
+                            commitLines(next);
+                            focusLine(splitBlocks[splitBlocks.length - 1].id);
+                            showToast(`Auto-formatted ${splitBlocks.length} lines`);
+                            return;
+                          }
+                          const val = ['scene', 'character', 'transition'].includes(line.type) ? raw.toUpperCase() : raw;
                           updateProject((p) => ({ ...p, lines: p.lines.map((l) => (l.id === line.id ? { ...l, text: val, revised: revMode ? true : l.revised } : l)) }));
                         }}
                         onKeyDown={(e) => {
